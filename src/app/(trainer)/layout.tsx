@@ -22,6 +22,7 @@ export default async function TrainerLayout({ children }: { children: React.Reac
  { href: '/sessions', label: 'Saisir mes séances', badge: toSubmit },
  { href: '/declare-session', label: 'Déclarer une séance' },
  { href: '/historique-classe', label: 'Historique classe (remplacement)' },
+ { href: '/pedagogy-export', label: 'Déroulé pédagogique (PDF)' },
  { href: '/availability', label: 'Mes disponibilités' },
  { href: '/absence', label: 'Déclarer une absence' },
  { href: '/earnings', label: 'Mes rémunérations' },
