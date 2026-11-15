@@ -7,7 +7,7 @@ import { FormationClassPicker } from '@/components/FormationClassPicker'
 
 export const dynamic = 'force-dynamic'
 
-export default async function DeclareSessionPage() {
+export default async function DeclareSessionPage({ searchParams }: { searchParams: { error?: string; toast?: string } }) {
  const { trainer } = await requireTrainer()
  const s = createClient()
 
@@ -55,8 +55,19 @@ export default async function DeclareSessionPage() {
  subtitle="Pour une séance non planifiée initialement (remplacement de dernière minute, intervention ponctuelle...)"
  />
 
- <div className="bg-amber-50 border-l-4 border-amber-500 p-3 rounded mb-5 text-sm">
- <b>Note :</b> cette déclaration sera envoyée à l'administration CFP pour validation. Vous pouvez déclarer uniquement pour un CFA déjà enregistré.
+ {searchParams.error && (
+ <div className="bg-red-50 border-l-4 border-red-500 p-3 rounded mb-4 text-sm">
+  <b>⚠ Impossible d'enregistrer la déclaration :</b> {searchParams.error}
+ </div>
+ )}
+ {searchParams.toast && (
+ <div className="bg-green-50 border-l-4 border-green-500 p-3 rounded mb-4 text-sm">
+  ✓ {searchParams.toast}
+ </div>
+ )}
+
+ <div className="bg-blue-50 border-l-4 border-blue-500 p-3 rounded mb-5 text-sm text-blue-900">
+ 💡 <b>Rappel :</b> cette déclaration sera envoyée à l'administration CFP pour validation.
  </div>
 
  <form action={declareSession} className="space-y-5">

@@ -334,13 +334,16 @@ export async function declareSession(formData: FormData) {
  const promotion = ((formData.get('promotion') as string) || '').trim() || declared_class_label || null
  const matiere = ((formData.get('matiere') as string) || '').trim() || null
 
- if (!cfa_id || !session_date || !start_time || !end_time) return
- // Classe/formation obligatoire : soit une formation du référentiel, soit un texte libre
- if (!formation_id && !declared_class_label && !promotion) {
-  return redirect('/declare-session?error=' + encodeURIComponent('Promotion (classe) obligatoire.'))
- }
- if (!matiere) {
-  return redirect('/declare-session?error=' + encodeURIComponent('Matière obligatoire.'))
+ const missing: string[] = []
+ if (!cfa_id) missing.push('CFA')
+ if (!session_date) missing.push('date')
+ if (!start_time) missing.push('heure de début')
+ if (!end_time) missing.push('heure de fin')
+ if (!promotion && !formation_id && !declared_class_label) missing.push('promotion / classe')
+ if (!matiere) missing.push('matière')
+ if (missing.length > 0) {
+  return redirect('/declare-session?error=' + encodeURIComponent(
+   `Champ(s) obligatoire(s) manquant(s) : ${missing.join(', ')}.`))
  }
 
  // 1. Créer la mission_session avec self_declared=true
@@ -360,7 +363,11 @@ export async function declareSession(formData: FormData) {
  status: 'realized',
  }).select('id').single()
 
- if (sessErr || !session) { console.error('declareSession session error:', sessErr); return }
+ if (sessErr || !session) {
+  console.error('declareSession session error:', sessErr)
+  return redirect('/declare-session?error=' + encodeURIComponent(
+   sessErr?.message ?? 'Erreur lors de la création de la séance.'))
+ }
 
  // 2. Créer le time_entry lié (status='submitted' → visible dans la file admin)
  const blocks = formData.getAll('blocks').map((v) => Number(v))
