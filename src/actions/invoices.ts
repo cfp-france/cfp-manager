@@ -270,9 +270,13 @@ export async function generateCfaInvoice(formData: FormData) {
    ?? null
  // Matière : priorité à la saisie formateur (time_entry.matiere),
  // puis libellé "Intitulé" de la grille hebdo, puis nom mission
+ // (sauf si le nom mission ressemble à un libellé administratif de planning)
+ const looksLikePlanningLabel = (s?: string | null) =>
+  !!s && (/planning\s*\d{4}-\d{2}-\d{2}/i.test(s) || /\s[→>]\s*\d/i.test(s))
+ const missionNameClean = looksLikePlanningLabel(e.session?.mission?.name) ? null : e.session?.mission?.name
  const moduleName = e.matiere
    ?? e.session?.template?.label
-   ?? e.session?.mission?.name
+   ?? missionNameClean
    ?? null
  // Lieu = nom du CFA (ou nom raccourci de la session)
  const lieu = e.session?.cfa?.name ?? cfaName
@@ -438,6 +442,11 @@ export async function refreshCfaInvoiceDerivedFields(formData: FormData) {
   }
  }
 
+ // Un nom de mission du type "XXX — Planning 2026-10-01 → 2026-11-30" n'est pas une matière
+ // (c'est un libellé administratif de mission couvrant plusieurs matières). On l'ignore.
+ const looksLikePlanningLabel = (s?: string | null) =>
+  !!s && (/planning\s*\d{4}-\d{2}-\d{2}/i.test(s) || /\s[→>]\s*\d/i.test(s))
+
  let updated = 0
  for (const l of lines) {
   const e = entryById.get(l.time_entry_id)
@@ -450,13 +459,16 @@ export async function refreshCfaInvoiceDerivedFields(formData: FormData) {
     ?? e.session?.declared_class_label
     ?? promotionFromSkills
     ?? null
+  const missionNameClean = looksLikePlanningLabel(e.session?.mission?.name) ? null : e.session?.mission?.name
   const computedModule = e.matiere
     ?? e.session?.template?.label
-    ?? e.session?.mission?.name
+    ?? missionNameClean
     ?? null
+  // Si la valeur actuelle est un libellé "Planning" → on l'écrase même en mode non-force
+  const currentModuleIsGarbage = looksLikePlanningLabel(l.module)
   const patch: any = {}
   if (computedPromo && (force || !l.promotion)) patch.promotion = computedPromo
-  if (computedModule && (force || !l.module)) patch.module = computedModule
+  if (computedModule && (force || !l.module || currentModuleIsGarbage)) patch.module = computedModule
   if (Object.keys(patch).length > 0) {
    await s.from('cfa_invoice_lines').update(patch).eq('id', l.id)
    updated++
