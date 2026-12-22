@@ -1,6 +1,7 @@
 import { PageHeader } from '@/components/PageHeader'
 import { createClient } from '@/lib/supabase/server'
 import { updateTrainer, toggleTrainerActive, unlinkTrainerFromUser, linkTrainerToUser, deleteTrainer, resetTrainerPassword } from '@/actions/referentials'
+import { sendPasswordResetToTrainer } from '@/actions/auth'
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import { DocumentsPanel } from '@/components/DocumentsPanel'
@@ -113,13 +114,25 @@ export default async function EditTrainerPage({ params }: { params: { id: string
  (hash bcrypt), c'est une sécurité incontournable. En revanche, vous pouvez
  <b> générer un nouveau mot de passe temporaire</b> à transmettre au formateur, qu'il pourra changer après connexion.
  </div>
+ <div className="flex flex-wrap gap-2">
  <form action={resetTrainerPassword}>
  <input type="hidden" name="id" value={trainer.id} />
  <button className="btn btn-sm btn-outline">
- Générer un nouveau mot de passe temporaire
+ 🔑 Générer un mot de passe temporaire
  </button>
  </form>
- <div className="text-[10px] text-gray-500 mt-2">Le mot de passe généré apparaîtra dans la bulle verte en haut à droite — notez-le immédiatement, il ne sera plus affiché après.</div>
+ <form action={sendPasswordResetToTrainer}>
+ <input type="hidden" name="email" value={(trainer as any).profile?.email ?? trainer.email ?? ''} />
+ <input type="hidden" name="return_to" value={`/trainers/${trainer.id}`} />
+ <button className="btn btn-sm btn-outline">
+ ✉️ Envoyer un email de réinitialisation
+ </button>
+ </form>
+ </div>
+ <div className="text-[10px] text-gray-500 mt-2">
+ <b>Option 1</b> : vous générez un mot de passe temporaire à communiquer au formateur (apparaîtra dans la bulle verte en haut à droite, à noter immédiatement). <br />
+ <b>Option 2</b> : le formateur reçoit un email avec un lien pour choisir lui-même son nouveau mot de passe — plus sécurisé et autonome.
+ </div>
  </div>
  </>
  ) : (
