@@ -22,67 +22,85 @@ export default async function HistoriqueClassePage({ searchParams }: { searchPar
 
  let entries: any[] = []
  if (formationId) {
-  // On récupère les 2 dernières saisies validées pour cette formation (+ CFA optionnel)
-  // via les mission_sessions dont la mission.formation_id matche.
-  const { data: missionsMatching } = await s.from('missions')
-   .select('id, cfa_id, formation_id, name, cfa:cfa(name)')
-   .eq('formation_id', formationId)
-   .is('archived_at', null)
-  const missionsFiltered = (missionsMatching ?? []).filter((m: any) => !cfaId || m.cfa_id === cfaId)
-  const missionIds = missionsFiltered.map((m: any) => m.id)
+  // Recherche élargie : on charge TOUTES les saisies validées récentes avec leurs
+  // jointures utiles, puis on filtre côté app sur formation + bloc.
+  // La formation peut être reliée via 4 chemins :
+  //  1. mission.formation_id
+  //  2. mission_session.formation_id (séance avec formation directe)
+  //  3. weekly_schedule_slots.formation_id (séance issue de la grille hebdo)
+  //  4. skill_ids → competence_blocks.formation_id (compétences cochées)
+  const { data: ents } = await s.from('time_entries')
+   .select(`id, session_id, work_date, actual_start, actual_end, hours_actual,
+     content_covered, work_done, points_to_review, pedagogical_supports,
+     competence_blocks_targeted, skill_ids, trainer_id,
+     session:mission_sessions(id, mission_id, cfa_id, session_date, start_time, end_time, room, trainer_id,
+       formation_id, source_template_slot_id,
+       mission:missions(id, name, cfa_id, formation_id, cfa:cfa(name)),
+       template:weekly_schedule_slots!source_template_slot_id(formation_id))`)
+   .eq('status', 'validated')
+   .lte('work_date', new Date().toISOString().slice(0, 10))
+   .order('work_date', { ascending: false })
+   .limit(300)
 
-  if (missionIds.length > 0) {
-   const { data: sessions } = await s.from('mission_sessions')
-    .select('id, mission_id, session_date, start_time, end_time, room, trainer_id, cfa_id')
-    .in('mission_id', missionIds)
-    .lte('session_date', new Date().toISOString().slice(0, 10))
-   const sessionIds = (sessions ?? []).map((x: any) => x.id)
-
-   if (sessionIds.length > 0) {
-    const { data: ents } = await s.from('time_entries')
-     .select('id, session_id, work_date, actual_start, actual_end, hours_actual, content_covered, work_done, points_to_review, pedagogical_supports, competence_blocks_targeted, skill_ids, trainer_id')
-     .in('session_id', sessionIds)
-     .eq('status', 'validated')
-     .order('work_date', { ascending: false })
-     .limit(50)
-    let filtered = ents ?? []
-    // Filtre bloc / matière (optionnel)
-    if (blockId) {
-     const blockNumber = (blocks ?? []).find((b: any) => b.id === blockId)?.number
-     filtered = filtered.filter((e: any) =>
-      Array.isArray(e.competence_blocks_targeted) &&
-      e.competence_blocks_targeted.includes(blockNumber)
-     )
-    }
-    // Garder les 2 dernières
-    const topTwo = filtered.slice(0, 2)
-    if (topTwo.length > 0) {
-     // Enrichir : trainer + session info + docs
-     const trainerIds = Array.from(new Set(topTwo.map(e => e.trainer_id).filter(Boolean)))
-     const sessIdsOfTop = topTwo.map(e => e.session_id)
-     const [{ data: trainersInfo }, { data: docs }] = await Promise.all([
-      trainerIds.length > 0
-       ? s.from('trainers').select('id, first_name, last_name').in('id', trainerIds)
-       : Promise.resolve({ data: [] }),
-      s.from('session_documents').select('id, session_id, label, storage_path, mime_type, size_bytes, uploaded_at').in('session_id', sessIdsOfTop),
-     ])
-     const trainerById = new Map((trainersInfo ?? []).map((t: any) => [t.id, t]))
-     const sessById = new Map((sessions ?? []).map((x: any) => [x.id, x]))
-     const missionById = new Map(missionsFiltered.map((m: any) => [m.id, m]))
-     const docsBySession: Record<string, any[]> = {}
-     for (const d of (docs ?? []) as any[]) {
-      if (!docsBySession[d.session_id]) docsBySession[d.session_id] = []
-      docsBySession[d.session_id].push(d)
-     }
-     entries = topTwo.map((e: any) => ({
-      ...e,
-      trainer: trainerById.get(e.trainer_id) || null,
-      session: sessById.get(e.session_id) || null,
-      mission: missionById.get((sessById.get(e.session_id) as any)?.mission_id) || null,
-      docs: docsBySession[e.session_id] || [],
-     }))
-    }
+  // Chaînage skills → formation pour le fallback compétences
+  const allSkillIds = Array.from(new Set((ents ?? []).flatMap((e: any) => e.skill_ids ?? []).filter(Boolean))) as string[]
+  const skillToFormation = new Map<string, string>()
+  if (allSkillIds.length > 0) {
+   const { data: skillsRows } = await s.from('skills')
+    .select('id, block:competence_blocks(formation_id)')
+    .in('id', allSkillIds)
+   for (const sk of (skillsRows ?? []) as any[]) {
+    if (sk?.block?.formation_id) skillToFormation.set(sk.id, sk.block.formation_id)
    }
+  }
+
+  // Filtre formation + CFA + bloc
+  const blockNumber = blockId ? (blocks ?? []).find((b: any) => b.id === blockId)?.number : null
+  const filtered = (ents ?? []).filter((e: any) => {
+   const se = e.session ?? {}
+   // CFA
+   if (cfaId) {
+    const entCfa = se.cfa_id ?? se.mission?.cfa_id
+    if (entCfa !== cfaId) return false
+   }
+   // Formation (via 4 sources possibles)
+   const formationFromSkills = (e.skill_ids ?? []).map((sid: string) => skillToFormation.get(sid)).find(Boolean)
+   const formationCandidates = [
+    se.mission?.formation_id,
+    se.formation_id,
+    se.template?.formation_id,
+    formationFromSkills,
+   ]
+   if (!formationCandidates.includes(formationId)) return false
+   // Bloc (optionnel)
+   if (blockNumber != null) {
+    if (!Array.isArray(e.competence_blocks_targeted) || !e.competence_blocks_targeted.includes(blockNumber)) return false
+   }
+   return true
+  })
+
+  const topTwo = filtered.slice(0, 2)
+  if (topTwo.length > 0) {
+   const trainerIds = Array.from(new Set(topTwo.map((e: any) => e.trainer_id).filter(Boolean)))
+   const sessIdsOfTop = topTwo.map((e: any) => e.session_id)
+   const [{ data: trainersInfo }, { data: docs }] = await Promise.all([
+    trainerIds.length > 0
+     ? s.from('trainers').select('id, first_name, last_name').in('id', trainerIds)
+     : Promise.resolve({ data: [] }),
+    s.from('session_documents').select('id, session_id, label, storage_path, mime_type, size_bytes, uploaded_at').in('session_id', sessIdsOfTop),
+   ])
+   const trainerById = new Map((trainersInfo ?? []).map((t: any) => [t.id, t]))
+   const docsBySession: Record<string, any[]> = {}
+   for (const d of (docs ?? []) as any[]) {
+    if (!docsBySession[d.session_id]) docsBySession[d.session_id] = []
+    docsBySession[d.session_id].push(d)
+   }
+   entries = topTwo.map((e: any) => ({
+    ...e,
+    trainer: trainerById.get(e.trainer_id) || null,
+    mission: e.session?.mission || null,
+    docs: docsBySession[e.session_id] || [],
+   }))
   }
  }
 
