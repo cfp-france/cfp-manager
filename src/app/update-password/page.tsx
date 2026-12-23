@@ -15,20 +15,46 @@ export default function UpdatePasswordPage() {
  const [sessionReady, setSessionReady] = useState(false)
 
  useEffect(() => {
-  // Au chargement, Supabase traite le token dans l'URL et établit une session temporaire.
-  supabase.auth.getSession().then(({ data }) => {
-   if (data.session) setSessionReady(true)
-   else {
-    setMsgType('error')
-    setMsg('Lien invalide ou expiré. Redemandez un email de réinitialisation depuis la page de connexion.')
+  let cancelled = false
+  async function init() {
+   try {
+    // Nouveau format Supabase (PKCE) : token dans le query ?code=...
+    const url = new URL(window.location.href)
+    const code = url.searchParams.get('code')
+    if (code) {
+     const { error } = await supabase.auth.exchangeCodeForSession(code)
+     if (error) throw error
+     // Nettoyer l'URL
+     window.history.replaceState({}, '', '/update-password')
+     if (!cancelled) setSessionReady(true)
+     return
+    }
+    // Ancien format : token dans le hash #access_token=…&type=recovery
+    // Supabase traite automatiquement le hash au chargement si detectSessionInUrl=true
+    const { data } = await supabase.auth.getSession()
+    if (data.session) {
+     if (!cancelled) setSessionReady(true)
+     return
+    }
+    // Rien dans l'URL, pas de session → attendre l'évènement PASSWORD_RECOVERY
+    // (Supabase l'émet quand il détecte un token recovery dans le hash)
+   } catch (e: any) {
+    if (!cancelled) { setMsgType('error'); setMsg('Lien invalide ou expiré : ' + e.message + '. Redemandez un email de réinitialisation.') }
    }
-  })
-  // On écoute aussi l'évènement PASSWORD_RECOVERY (envoyé quand on arrive via le lien email)
+  }
+  init()
   const { data: sub } = supabase.auth.onAuthStateChange((event) => {
-   if (event === 'PASSWORD_RECOVERY') setSessionReady(true)
+   if (event === 'PASSWORD_RECOVERY' || event === 'SIGNED_IN') setSessionReady(true)
   })
-  return () => { sub.subscription.unsubscribe() }
- }, [supabase])
+  // Timeout : si après 3s toujours rien, c'est que le lien n'a pas de token
+  const timeout = setTimeout(() => {
+   if (!cancelled && !sessionReady) {
+    setMsgType('error'); setMsg('Lien invalide ou expiré. Redemandez un email de réinitialisation depuis la page de connexion.')
+   }
+  }, 3000)
+  return () => { cancelled = true; clearTimeout(timeout); sub.subscription.unsubscribe() }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+ }, [])
 
  async function submit(e: React.FormEvent) {
   e.preventDefault()

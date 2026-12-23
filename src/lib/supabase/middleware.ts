@@ -4,7 +4,16 @@ import { NextResponse, type NextRequest } from 'next/server'
 export async function updateSession(req: NextRequest) {
  let res = NextResponse.next({ request: req })
  const path = req.nextUrl.pathname
- const isAuthPage = path === '/login' || path.startsWith('/auth')
+ // Pages accessibles sans session active :
+ //  - /login : page de connexion
+ //  - /auth/* : callbacks d'authentification
+ //  - /update-password : arrivée depuis un lien email de réinitialisation
+ //    (le token Supabase est dans l'URL, traité côté client)
+ //  - /pending-approval : utilisateur connecté mais pas encore approuvé
+ const isAuthPage = path === '/login'
+   || path.startsWith('/auth')
+   || path === '/update-password'
+   || path === '/pending-approval'
 
  // Timeout de 4s : si Supabase ne répond pas, on laisse passer sans vérifier
  // (l'auth sera vérifié côté page via requireAdmin/requireTrainer)
